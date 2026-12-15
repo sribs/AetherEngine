@@ -3,7 +3,18 @@
 #include "aether_engine.h"
 #include "aether_types.h"
 
-typedef void *(*aether_worker_fn_t)(void *);
+static inline void __aether_workers_attr_init(pthread_attr_t *__ae_worker_attr)
+{
+    pthread_attr_init(__ae_worker_attr);
+    pthread_attr_setdetachstate(__ae_worker_attr, PTHREAD_CREATE_JOINABLE);
+    pthread_attr_setstacksize(__ae_worker_attr, THREAD_STACK_SIZE);
+    pthread_attr_setguardsize(__ae_worker_attr, PAGE_SIZE());
+}
+
+static inline void __aether_worker_attr_cleanup(pthread_attr_t *__ae_worker_attr)
+{
+    pthread_attr_destroy(__ae_worker_attr);
+}
 
 static inline int __aether_worker_set_affinity(int __ae_tid)
 {
@@ -26,7 +37,7 @@ static inline int __aether_worker_set_ctx(aether_engine_t *__ae_engine, int __ae
 {
     int __ae_cpu_core = 0;
 
-    if (__ae_engine->affinity) {
+    if (__ae_engine->__ae__worker_affinity) {
         __ae_cpu_core = __aether_worker_set_affinity(__ae_tid);
         if (__ae_cpu_core < 0)
             return -AETHER_ERR_INVAL;
@@ -42,20 +53,7 @@ static inline int __aether_worker_set_ctx(aether_engine_t *__ae_engine, int __ae
     return AETHER_OK;
 }
 
-static inline void __aether_workers_attr_init(pthread_attr_t *__ae_worker_attr)
-{
-    pthread_attr_init(__ae_worker_attr);
-    pthread_attr_setdetachstate(__ae_worker_attr, PTHREAD_CREATE_JOINABLE);
-    pthread_attr_setstacksize(__ae_worker_attr, THREAD_STACK_SIZE);
-    pthread_attr_setguardsize(__ae_worker_attr, PAGE_SIZE());
-}
-
-static inline void __aether_worker_attr_cleanup(pthread_attr_t *__ae_worker_attr)
-{
-    pthread_attr_destroy(&__ae_worker_attr);
-}
-
-int aether_engine_start_workers(aether_engine_t *__ae_engine, aether_worker_fn_t __ae_fn) {
+int aether_engine_init(aether_engine_t *__ae_engine, aether_worker_fn_t __ae_fn, size_t __ae_nworkers) {
     __ae_engine->__ae_workers     = calloc(__ae_engine->__ae_nworkers, sizeof(pthread_t));
     if (!__ae_engine->__ae_workers)
         return -AETHER_ERR_NOMEM;
@@ -63,6 +61,8 @@ int aether_engine_start_workers(aether_engine_t *__ae_engine, aether_worker_fn_t
     __ae_engine->__ae_worker_ctxs = calloc(__ae_engine->__ae_nworkers, sizeof(aether_worker_ctx_t));
     if (!__ae_engine->__ae_worker_ctxs) 
         return AETHER_ERR_NOMEM;
+
+    __ae_engine->__ae_nworkers = __ae_nworkers;
 
     __attribute__((cleanup(__aether_worker_attr_cleanup))) pthread_attr_t __ae_worker_attr;
     __aether_workers_attr_init(&__ae_worker_attr);
@@ -82,7 +82,7 @@ int aether_engine_start_workers(aether_engine_t *__ae_engine, aether_worker_fn_t
     return AETHER_OK;
 }
 
-void aether_engine_join_workers(aether_engine_t *__ae_engine) {
+void aether_engine_cleanup(aether_engine_t *__ae_engine) {
     if (!__ae_engine->__ae_workers) 
         return;
 
@@ -95,4 +95,5 @@ void aether_engine_join_workers(aether_engine_t *__ae_engine) {
     free(__ae_engine->__ae_worker_ctxs);
     __ae_engine->__ae_workers = NULL; 
     __ae_engine->__ae_worker_ctxs = NULL;
+    __ae_engine->__ae_nworkers = 0;
 }
